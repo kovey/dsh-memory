@@ -81,6 +81,11 @@ test('every configured key exists in the resolved config (no typos shipped)', ()
     assert.equal(resolved.consolidate.usageRetentionDays, 180, 'usage retention is shipped')
     assert.equal(resolved.semantic.foreignModelGraceDays, 30, 'foreign-model grace is shipped')
     assert.equal(resolved.sqlite.maxOpenRoots, 4, 'store LRU bound is shipped')
+    // Auto-commit is opt-in: the shipped patch must not switch it on, and the
+    // resolved default must agree with the file (they are edited in two places).
+    assert.equal((config['git'] as Record<string, unknown> | undefined)?.['enabled'], false, 'the patch ships git.enabled: false')
+    assert.equal(resolved.git.enabled, false, 'resolveConfig({}) agrees with the shipped default')
+    assert.equal(resolved.git.autoCommit, 'task-end', 'autoCommit keeps its second-switch default')
 })
 
 test('every knob the patch promises is actually read outside config.ts (no dead settings)', () => {

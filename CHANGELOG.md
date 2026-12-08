@@ -20,6 +20,28 @@
 - 验证：rc.4 依赖树下 `tsc` 零错误、全量 **262 例**通过（守卫用例确认 devDeps 与运行时一致）。
 - 本次只动 `devDependencies`，**不影响发布产物**（`files` 与 `peerDependencies` 未变），因此不单独发版。
 
+## [0.5.0] — 2026-12-08
+
+### Changed
+
+- **自动 git 提交默认关闭（不兼容变更：依赖自动提交的用户需显式 `git.enabled: true`）**：
+  `DEFAULT_CONFIG.git.enabled` 与出厂 `cordis.patch.yml` 都改为 `false`。默认配置下插件**不再
+  `git init` 记忆根、也不再自动提交**，所以全新安装不会再冒出 `dsh-memory: …` 提交。
+  `git.autoCommit` 仍默认 `task-end`（两级开关：启用后节奏与以前完全一致，可选 `off` / `task-end` /
+  `immediate`）；`git.autoPush` 仍恒为 `false`。开启方式：
+
+  ```yaml
+  - id: memory
+    config:
+      git: { enabled: true }        # 可选 autoCommit: task-end | immediate
+  ```
+
+- **显式路径不受影响**：`memory_sync` 工具（提交 / fetch / rebase，`push=true` 才推）与
+  `AutoCommitter.commitNow` 在 `git.enabled=false` 时照常工作，只是不会再被自动触发；已补回归用例
+  （`test/sync.test.ts`：`git.enabled=false` 时 `memory_sync` 仍提交）。
+- 文档同步：README「它做什么 / 常用配置」与 `docs/DESIGN.md` 的 D6 决策、风险表、里程碑均标注
+  “默认关闭，启用后 `task-end`”。
+
 ## [0.4.2] — 2026-11-12
 
 ### Added

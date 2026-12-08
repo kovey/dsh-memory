@@ -113,7 +113,9 @@
           proposeFreezeAfterTasks: 5    # 积累多少个任务指标后提示可以冻结
         # Git-ized text view of the memory store.
         git:
-          enabled: true
+          # 默认关闭：要启用自动提交请显式设为 true（可选 autoCommit: task-end|immediate）。
+          # 关闭时不 git init、不自动提交；memory_sync 等显式路径不受影响。
+          enabled: false
           autoCommit: task-end
           checkpointMinutes: 30
           autoPush: false

@@ -282,7 +282,17 @@ export const DEFAULT_CONFIG: MemoryConfig = {
         proposeFreezeAfterTasks: 5,
     },
     git: {
-        enabled: true,
+        /**
+         * Deliberate opt-in: **off** by default.
+         *
+         * With `true` this plugin also `git init`s the memory root and commits
+         * the text view automatically — a visible side effect on the user's
+         * disk, so it has to be asked for (`git.enabled: true` in the profile
+         * patch). `autoCommit` keeps its `task-end` default: it is a second
+         * switch that only takes effect once `enabled` is true. Explicit paths
+         * (`memory_sync`, `AutoCommitter.commitNow`) never consult `enabled`.
+         */
+        enabled: false,
         autoCommit: 'task-end',
         checkpointMinutes: 30,
         autoPush: false,

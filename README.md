@@ -16,7 +16,7 @@
 | 每轮第 1 步 | `agent/pre-step` 召回：项目记忆 + 关键词命中的全局教训（**≤600 tok / ≤5 条**，会话内幂等去重） |
 | 干活时 | 11 个工具按需读写（见[工具](#工具)），会话内工具输出有累计预算 |
 | 轮次结束 | 只对"疼痛轮次"做**有界**蒸馏：15s 超时、每会话 3 次、每日 200k tok |
-| 任务收尾 | 导出文本视图 + 记忆根本地 git 提交（**绝不 push**） |
+| 任务收尾 | 导出文本视图（git 提交默认关闭，见配置） |
 | 每 5 任务 / 7 天 | 惰性巩固：过期归档、置信度衰减、矛盾检测、晋升提案 |
 
 三条不变量：**项目记忆只写 `<repo>/.dsh/memory`、全局只写 `$DSH_HOME/memory`（默认 `~/.dsh/memory`），跨库写入硬阻断**；
@@ -127,7 +127,8 @@ memory.db(+wal/shm)  派生索引，不入库（.gitignore 已含）
 | `episodic.retentionDays` / `captureUserText` | 90 / `redacted` | 情节保留与脱敏 |
 | `consolidate.everyNTasks` / `everyDays` | 5 / 7 | 惰性巩固触发频率 |
 | `eval.autoFreezeBaseline` | `false` | 基线默认人工冻结（见[评估门禁](#评估门禁)） |
-| `git.autoCommit` / `checkpointMinutes` | `task-end` / 30 | `off` / `task-end` / `immediate`；插件**永不 push**（`git.autoPush` 是字面量 `false`，没有开关） |
+| `git.enabled` | `false` | **默认关闭**：不 `git init`、不自动提交记忆根。改为 `true` 即恢复 `task-end` 自动提交（`memory_sync` 等显式路径不受影响） |
+| `git.autoCommit` / `checkpointMinutes` | `task-end` / 30 | 仅在 `git.enabled: true` 时生效：`off` / `task-end` / `immediate`；插件**永不 push**（`git.autoPush` 是字面量 `false`，没有开关） |
 | `sqlite.journalMode` / `maxOpenRoots` | `wal` / 4 | 派生库 |
 | `semantic.enabled` / `maxTokensPerDay` | `false` / 200000 | 语义召回；日预算，0 = 不限 |
 

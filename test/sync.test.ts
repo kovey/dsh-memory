@@ -159,7 +159,9 @@ test('two clones exchange lessons through the remote', async (t) => {
 
 test('auto-commit follows the configured cadence', async (t) => {
     const repo = initRepo('m4-cadence')
-    const h = await openScope(t, repo, { git: { autoCommit: 'task-end', checkpointMinutes: 30 } })
+    // `git.enabled` is opt-in (default false): a test about the *cadence* must
+    // switch the feature on explicitly, or nothing commits at all.
+    const h = await openScope(t, repo, { git: { enabled: true, autoCommit: 'task-end', checkpointMinutes: 30 } })
     upsertRecord(h.store.db, materialize({ title: 'cadence lesson', body: '触发场景：x。正确做法：y。', layer: 'project', scopeKind: 'project', repo }))
     exportAll(h.store.db, h.scope)
 
@@ -172,13 +174,76 @@ test('auto-commit follows the configured cadence', async (t) => {
     const later = throttled.maybeCommit(h.scope, 'turn end', Date.now() + 31 * 60_000)
     assert.equal(later?.committed, true, 'after the checkpoint window it commits again')
 
-    const immediate = new AutoCommitter(resolveConfig({ git: { autoCommit: 'immediate' } }))
+    const immediate = new AutoCommitter(resolveConfig({ git: { enabled: true, autoCommit: 'immediate' } }))
     fs.writeFileSync(path.join(h.scope.root, 'lessons', 'cadence-lesson.md'), `${fs.readFileSync(path.join(h.scope.root, 'lessons', 'cadence-lesson.md'), 'utf8')}\n<!-- again -->\n`)
     assert.equal(immediate.maybeCommit(h.scope, 'immediate')?.committed, true)
 
-    const off = new AutoCommitter(resolveConfig({ git: { autoCommit: 'off' } }))
+    const off = new AutoCommitter(resolveConfig({ git: { enabled: true, autoCommit: 'off' } }))
     fs.writeFileSync(path.join(h.scope.root, 'lessons', 'cadence-lesson.md'), `${fs.readFileSync(path.join(h.scope.root, 'lessons', 'cadence-lesson.md'), 'utf8')}\n<!-- off -->\n`)
     assert.equal(off.maybeCommit(h.scope, 'off'), undefined)
+})
+
+test('auto-commit is opt-in: the default neither commits nor git-inits', () => {
+    // The old default (`enabled: true`) made every turn end `git init` the
+    // memory root and commit it — a visible side effect nobody asked for. The
+    // default is now off; `autoCommit` keeps `task-end` as a second switch that
+    // only matters once the feature is explicitly enabled.
+    // Deliberately outside the plugin repository: `tempDir()` lives inside it,
+    // where `isRepo()` is true for every subdirectory and could not tell whether
+    // the memory root itself got a `.git`.
+    const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-memory-optin-bare-'))
+    const defaults = resolveConfig({})
+    assert.equal(defaults.git.enabled, false, 'git.enabled is off by default')
+    assert.equal(defaults.git.autoCommit, 'task-end', 'autoCommit keeps its own default')
+    fs.writeFileSync(path.join(bare, 'MEMORY.md'), '# memory\n')
+    const bareScope = { kind: 'global' as const, root: bare, reason: 'no-project-context' as const }
+    assert.equal(new AutoCommitter(defaults).maybeCommit(bareScope, 'turn end'), undefined)
+    assert.equal(fs.existsSync(path.join(bare, '.git')), false, 'the default must not git-init the memory root')
+    assert.equal(isRepo(bare), false)
+
+    // explicit opt-in: `enabled: true` gives auto-commit its old behaviour back
+    const repo = initRepo('m4-optin-repo')
+    fs.writeFileSync(path.join(repo, 'MEMORY.md'), '# memory\n')
+    const repoScope = { kind: 'global' as const, root: repo, reason: 'no-project-context' as const }
+    const on = new AutoCommitter(resolveConfig({ git: { enabled: true, autoCommit: 'immediate' } }))
+    const committed = on.maybeCommit(repoScope, 'turn end')
+    assert.equal(committed?.committed, true, committed?.detail)
+    assert.match(git(repo, 'log', '--oneline'), /turn end/, 'an explicit enabled:true still commits')
+
+    // two-level switch: enabled alone does not override `autoCommit: off`
+    fs.writeFileSync(path.join(repo, 'MEMORY.md'), '# memory\nchanged\n')
+    const offMode = new AutoCommitter(resolveConfig({ git: { enabled: true, autoCommit: 'off' } }))
+    assert.equal(offMode.maybeCommit(repoScope, 'turn end'), undefined, 'autoCommit: off still means no automatic commit')
+    assert.equal(git(repo, 'rev-list', '--count', 'HEAD').trim(), '1', 'and it added no commit')
+})
+
+// `memory_sync` is the explicit path: it must keep working with auto-commit
+// switched off (a user who wants a commit on demand is exactly the user the new
+// default creates).
+test('git.enabled=false leaves the explicit memory_sync path untouched', async (t) => {
+    const repo = initRepo('m4-sync-explicit-git-off')
+    const h = await openScope(t, repo, { git: { enabled: false } })
+    upsertRecord(h.store.db, materialize({ title: 'sync with git off', body: '触发场景：自动提交关闭。正确做法：memory_sync 仍提交。', layer: 'project', scopeKind: 'project', repo }))
+    exportAll(h.store.db, h.scope)
+    assert.equal(h.resolved.git.enabled, false, 'auto-commit really is off for this run')
+    assert.throws(() => git(repo, 'rev-parse', '--verify', 'HEAD'), 'nothing has been committed yet')
+
+    const { syncTool } = await import('../dist/tools/sync.js')
+    const tool = syncTool({
+        config: h.resolved,
+        registry: h.registry,
+        resolver: h.resolver,
+        committer: new AutoCommitter(h.resolved),
+    })
+    const report = String(
+        await (tool as unknown as { execute: (args: unknown, exec: unknown) => Promise<string> }).execute(
+            { rebuild: false },
+            { agent: h.agent },
+        ),
+    )
+    assert.match(report, /commit: \d+ file\(s\)/, `memory_sync must still commit: ${report}`)
+    assert.match(report, /remote: none configured/, 'and report the missing remote instead of failing')
+    assert.match(git(repo, 'ls-files'), /lessons\/sync-with-git-off\.md/, 'the commit really landed in the repository')
 })
 
 // ---- conflict merging -------------------------------------------------------

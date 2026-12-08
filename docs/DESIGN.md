@@ -85,7 +85,7 @@ L2/L3 ── 过期 or 低命中 ──► archive/（归档，不物理删除�
         │   agent/pre-step     → 阈值召回 + 预算裁剪 + 幂等注入    │
         │   agent/request-error / 工具结果 → 疼痛信号采集          │
         │   agent/turn-stopping → 有界蒸馏(仅疼痛 turn) + 门控落库 │
-        │   turn/end, session/flush → 指标入账 + 导出 + commit     │
+        │   turn/end, session/flush → 指标入账 + 导出 (+ commit*)  │
         │  scope/resolver · store/sqlite(FTS5,WAL) · store/guard   │
         └───────┬──────────────────────────────────┬────────────┘
                 ▼                                  ▼
@@ -104,7 +104,7 @@ L2/L3 ── 过期 or 低命中 ──► archive/（归档，不物理删除�
 | 教训蒸馏 | 模型跑技能 | 宿主自动（turn-stopping → 有界 LLM 蒸馏） |
 | 写入门控/合并 | 技能调用时判 | 宿主自动（蒸馏产物直接过闸） |
 | 指标入账 | 技能手动调脚本 | 宿主自动（turn/end + session/flush） |
-| 导出 + git commit | 手动 | 宿主自动（写后导出，task-end 本地提交） |
+| 导出 + git commit | 手动 | 宿主自动（写后导出；git commit **默认关闭**，启用后 task-end 本地提交） |
 | 周期巩固 | 用户手动 | 宿主惰性触发（每 5 次任务或 7 天） |
 | 技能角色 | 主路径 | 兜底（插件不可用 / pending 积压 / 用户显式要求） |
 
@@ -236,7 +236,7 @@ conflicts(id INTEGER PRIMARY KEY, winner_id TEXT, loser_id TEXT, reason TEXT, at
 | 一次导出写多少？ | **全量快照**：重写每条 `lessons/*.md` 与 `MEMORY.md`、`metrics.jsonl`。**没有递增序号**，所以不存在"从位点续推" |
 | 单个文件会写坏吗？ | 不会半写：`writeAtomic` 写同目录临时文件再 `rename` |
 | 导出失败会怎样？ | 只记 `warn`，**变更工具仍然返回成功**（这是刻意：记忆写入不能因为 git 目录只读就失败） |
-| 一共产出几次？ | 每次变更后一次；`task-end` 的提交临界区内**再导一次**（持跨进程锁）；`memory_sync` 在 fetch/rebase 前先提交（含导出） |
+| 一共产出几次？ | 每次变更后一次；`task-end` 的提交临界区内（需 `git.enabled: true`）**再导一次**（持跨进程锁）；`memory_sync` 在 fetch/rebase 前先提交（含导出） |
 
 **水位（`meta.last_export`）**
 
@@ -263,7 +263,7 @@ conflicts(id INTEGER PRIMARY KEY, winner_id TEXT, loser_id TEXT, reason TEXT, at
 
 **失败之后怎么恢复**（按优先级）
 
-1. 让下一次导出发生：任何记忆写入（`memory_save` / 蒸馏 / 巩固都会在写路径上全量导出），或等本轮 `task-end` 的自动提交。
+1. 让下一次导出发生：任何记忆写入（`memory_save` / 蒸馏 / 巩固都会在写路径上全量导出），或等本轮 `task-end` 的自动提交（需 `git.enabled: true`）。
    （`memory_reindex()` **不能**消除滞后：它只从文本视图导入并重写 `MEMORY.md`，不做反向导出。）
 2. 确认滞后已消除（`memory_stats` 的 text view 行）。
 3. 再考虑 `memory_reindex({ rebuild: true })`；确实要丢弃那些记录时才加 `force: true`。
@@ -353,7 +353,7 @@ score = bm25_norm(title, body, tags)            # FTS5 bm25，归一化
 | 每轮首步 | `agent/pre-step` | 自动召回注入 | 0 |
 | 工具/请求失败 | `agent/request-error`、工具结果观察 | 记疼痛信号 | 0 |
 | 轮次收尾 | `agent/turn-stopping` | 汇总信号 → 有信号则有界蒸馏 → 门控落库 | **有界**（仅疼痛 turn） |
-| 轮次/会话收尾 | `turn/end`、`session/flush` | 指标入账、usage 成败回填、导出、git commit | 0 |
+| 轮次/会话收尾 | `turn/end`、`session/flush` | 指标入账、usage 成败回填、导出；git commit 仅在 `git.enabled: true` 时（默认关闭） | 0 |
 | 周期 | 会话建立时惰性触发 | 过期归档 / 衰减 / 导出 / 提交；冲突与晋升出提案 | 0（提案需人审） |
 
 **置信度更新（保守参数）**：
@@ -469,7 +469,7 @@ src/
 | **M1 召回闭环** | 可开关常驻协议段 + 三级召回 + usage 记账 + `memory_recall` | 首步自动召回 <800 tok；同条不重复注入；关开关后无 section | ✅ 已完成 |
 | **M2 学习闭环** | 信号采集 + L1 落盘 + 有界自动蒸馏 + 门控 + `memory_save` + 技能改造 | 一次真实任务：signals 落项目目录、lessons 自动 +N、重复被合并、指标入账 | ✅ 已完成（技能改造留待 M3） |
 | **M3 质量工序** | 矛盾消解 / 衰减 / 归档 / 晋升提案 + `memory_consolidate` + `memory_forget` | 合并后条目下降、无矛盾残留、索引同步、备份可回滚 | ✅ 已完成 |
-| **M4 git 化同步** | autoCommit(task-end) + `memory_sync` + 冲突合并 + `--rebuild` | 克隆目录重建后检索结果一致 | ✅ 已完成 |
+| **M4 git 化同步** | autoCommit(默认关闭，启用后 task-end) + `memory_sync` + 冲突合并 + `--rebuild` | 克隆目录重建后检索结果一致 | ✅ 已完成 |
 | **M5 评估门禁** | baseline 7 任务回归 + `memory_stats` 趋势 + 可选语义检索 | 四项指标不退化 | ✅ 已完成（语义检索见 §15 未实现项） |
 
 ---
@@ -485,7 +485,7 @@ src/
 | `~/.dsh` 写被沙箱拒绝（已踩坑） | `.queue/` 降级 + 重放，不中断会话 |
 | Node 22.19 的 `node:sqlite` 可能需 flag | 启动能力探测 + 清晰指引 + JSON 后端降级 |
 | 与既有技能双写冲突 | 文本视图单向导出、DB 可重建；技能降级为兜底 |
-| 自动 commit 噪音 | `task-end` 一次 + 30 分钟检查点 + `autoPush:false` |
+| 自动 commit 噪音 | 默认关闭（opt-in）；启用后 `task-end` 一次 + 30 分钟检查点 + `autoPush:false` |
 | 分层过度设计 | 固定 5+1 层；新增层须过"召回时机/生命周期/写入者"三问 |
 
 ---
@@ -499,7 +499,7 @@ src/
 | D3 | 允许插件自动蒸馏（有界 + 预算 + 审计） | B 方案的核心增量；护栏抵消成本与噪声 |
 | D4 | 直上 SQLite（`node:sqlite` + FTS5） | 实测可用；FTS5 免自研 BM25；WAL 支撑多进程 |
 | D5 | L1 情节记忆落盘（结构化信号，默认脱敏） | 学习飞轮需要客观证据，但全文有隐私成本 |
-| D6 | 记忆库 git 化；自动 commit（task-end），**push 永不自动** | 可 diff/可回滚；沿用"推送需明确指示"的既有教训 |
+| D6 | 记忆库 git 化；自动 commit（**默认关闭**，启用后 task-end），**push 永不自动** | 可 diff/可回滚；沿用"推送需明确指示"的既有教训；每个自动行为都应可关（opt-in） |
 | D7 | 项目级 / 全局**物理隔离**，项目级学习只落项目目录 | 用户硬要求；杜绝跨项目污染 |
 | D8 | 总体架构取 **B 方案**（宿主驱动钩子为主，技能兜底） | 学习不依赖"模型记得复盘"，用宿主保证闭环 |
 | D9 | `~/.dsh/memory` 先本地 `git init`，remote 后续再加 | 先跑通闭环，同步后置 |
